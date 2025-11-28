@@ -1,0 +1,18 @@
+experiment_name: "toxicity-baseline"
+
+data:
+  path: "data/raw/toxic_comments.csv"  
+  text_column: "text"                 
+  target_column: "toxic"              
+  test_size: 0.2
+  random_state: 42
+
+features:
+  vectorizer: "tfidf"
+  max_features: 20000
+  ngram_range: [1, 2]
+
+model:
+  type: "logreg"
+  C: 1.0
+  max_iter: 1000
