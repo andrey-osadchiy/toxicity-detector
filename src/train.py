@@ -8,6 +8,8 @@ from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import f1_score
 
+import mlflow
+
 
 def load_config(config_path: str = "configs/train_config.yaml") -> dict:
     with open(config_path, "r") as f:
@@ -22,7 +24,6 @@ def load_data(cfg: dict):
 
     df = pd.read_csv(data_path)
 
-    # На всякий случай приведём текст к str
     X = df[text_col].astype(str).values
     y = df[target_col].values
 
@@ -37,46 +38,66 @@ def load_data(cfg: dict):
 
 
 def train_baseline(cfg: dict):
-    # 1. Загружаем данные
+    # 0. Настраиваем эксперимент в MLflow
+    experiment_name = cfg.get("experiment_name", "toxicity-baseline")
+    mlflow.set_experiment(experiment_name)
+
     X_train, X_test, y_train, y_test = load_data(cfg)
 
-    # 2. Фичи: TF-IDF
-    vec_cfg = cfg["features"]
-    vectorizer = TfidfVectorizer(
-        max_features=vec_cfg["max_features"],
-        ngram_range=tuple(vec_cfg["ngram_range"]),
-    )
+    with mlflow.start_run():
+        # 1. Логируем параметры
+        vec_cfg = cfg["features"]
+        model_cfg = cfg["model"]
 
-    X_train_vec = vectorizer.fit_transform(X_train)
-    X_test_vec = vectorizer.transform(X_test)
+        mlflow.log_params({
+            "vectorizer": vec_cfg.get("vectorizer", "tfidf"),
+            "max_features": vec_cfg.get("max_features"),
+            "ngram_range": vec_cfg.get("ngram_range"),
+            "model_type": model_cfg.get("type", "logreg"),
+            "C": model_cfg.get("C"),
+            "max_iter": model_cfg.get("max_iter"),
+        })
 
-    # 3. Модель: LogisticRegression
-    model_cfg = cfg["model"]
-    clf = LogisticRegression(
-        C=model_cfg["C"],
-        max_iter=model_cfg["max_iter"],
-        n_jobs=-1,
-    )
+        # 2. Векторизация текста
+        vectorizer = TfidfVectorizer(
+            max_features=vec_cfg["max_features"],
+            ngram_range=tuple(vec_cfg["ngram_range"]),
+        )
 
-    clf.fit(X_train_vec, y_train)
+        X_train_vec = vectorizer.fit_transform(X_train)
+        X_test_vec = vectorizer.transform(X_test)
 
-    # 4. Оценка
-    y_pred = clf.predict(X_test_vec)
-    f1 = f1_score(y_test, y_pred, average="macro")
-    print(f"F1 macro on test: {f1:.4f}")
+        # 3. Модель
+        clf = LogisticRegression(
+            C=model_cfg["C"],
+            max_iter=model_cfg["max_iter"],
+            n_jobs=-1,
+        )
 
-    # 5. Сохраняем модель + векторизатор
-    os.makedirs("models", exist_ok=True)
-    model_path = os.path.join("models", "baseline.joblib")
+        clf.fit(X_train_vec, y_train)
 
-    artifact = {
-        "vectorizer": vectorizer,
-        "model": clf,
-        "f1_macro": f1,
-    }
+        # 4. Метрики
+        y_pred = clf.predict(X_test_vec)
+        f1 = f1_score(y_test, y_pred, average="macro")
+        print(f"F1 macro on test: {f1:.4f}")
 
-    joblib.dump(artifact, model_path)
-    print(f"Saved model to: {model_path}")
+        mlflow.log_metric("f1_macro", f1)
+
+        # 5. Сохраняем модель + векторизатор как артефакт
+        os.makedirs("models", exist_ok=True)
+        model_path = os.path.join("models", "baseline.joblib")
+
+        artifact = {
+            "vectorizer": vectorizer,
+            "model": clf,
+            "f1_macro": f1,
+        }
+
+        joblib.dump(artifact, model_path)
+        print(f"Saved model to: {model_path}")
+
+        # Логируем файл модели в MLflow
+        mlflow.log_artifact(model_path, artifact_path="models")
 
 
 if __name__ == "__main__":
